@@ -1,3 +1,5 @@
+import React from 'react';
+
 export default function BrandLogo({ size = 46, showText = true }) {
   const handleHomeClick = (e) => {
     if (window.location.hash || window.location.pathname !== '/') {
