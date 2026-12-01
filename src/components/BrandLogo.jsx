@@ -1,6 +1,6 @@
 import React, { useId } from 'react';
 
-export default function BrandLogo({ size = 36, showWordmark = true }) {
+export default function BrandLogo({ size = 46, showWordmark = true }) {
   const uid = useId().replace(/:/g, '');
 
   return (
@@ -9,7 +9,7 @@ export default function BrandLogo({ size = 36, showWordmark = true }) {
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: '0.6rem',
+        gap: '0.7rem',
         userSelect: 'none'
       }}
     >
@@ -21,7 +21,7 @@ export default function BrandLogo({ size = 36, showWordmark = true }) {
         aria-hidden="true"
         style={{
           flexShrink: 0,
-          borderRadius: '10px',
+          borderRadius: '12px',
           boxShadow: '0 4px 12px rgba(47, 58, 51, 0.22)',
           transition: 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1)'
         }}
@@ -55,7 +55,7 @@ export default function BrandLogo({ size = 36, showWordmark = true }) {
         <span
           style={{
             fontWeight: 800,
-            fontSize: '1.35rem',
+            fontSize: '1.6rem',
             letterSpacing: '-0.02em',
             lineHeight: 1,
             display: 'inline-flex',
