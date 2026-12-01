@@ -1,20 +1,5 @@
 import React, { useState } from 'react';
 
-function handleInvalid(e) {
-  const input = e.target;
-  if (input.validity.valueMissing) {
-    input.setCustomValidity('Заповніть це поле.');
-  } else if (input.validity.typeMismatch && input.type === 'email') {
-    input.setCustomValidity('Введіть коректну електронну адресу (наприклад, name@gmail.com).');
-  } else {
-    input.setCustomValidity('');
-  }
-}
-
-function handleInput(e) {
-  e.target.setCustomValidity('');
-}
-
 function EyeIcon({ open }) {
   return open ? (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -30,22 +15,56 @@ function EyeIcon({ open }) {
   );
 }
 
+const errorStyle = {
+  color: '#d93025',
+  fontSize: '0.85rem',
+  marginTop: '4px',
+  display: 'block',
+};
+
 export default function LoginForm({ t, onSubmit, onSwitch, isSubmitting }) {
   const [showPassword, setShowPassword] = useState(false);
+  const [errors, setErrors] = useState({});
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    const email = (formData.get('email') || '').trim();
+    const password = formData.get('password') || '';
+    const newErrors = {};
+
+    if (!email) {
+      newErrors.email = 'Заповніть це поле.';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      newErrors.email = 'Введіть коректну електронну адресу.';
+    }
+
+    if (!password) {
+      newErrors.password = 'Заповніть це поле.';
+    }
+
+    if (Object.keys(newErrors).length > 0) {
+      setErrors(newErrors);
+      return;
+    }
+
+    setErrors({});
+    onSubmit(e);
+  };
 
   return (
-    <form className="auth-form" onSubmit={onSubmit}>
+    <form className="auth-form" onSubmit={handleFormSubmit} noValidate>
       <label>
         {t.authEmail}
         <input
           name="email"
           type="email"
           autoComplete="email"
-          required
           maxLength={254}
-          onInvalid={handleInvalid}
-          onInput={handleInput}
+          style={{ borderColor: errors.email ? '#d93025' : undefined }}
+          onInput={() => errors.email && setErrors((prev) => ({ ...prev, email: '' }))}
         />
+        {errors.email && <span style={errorStyle}>{errors.email}</span>}
       </label>
       <label>
         {t.authPassword}
@@ -54,10 +73,12 @@ export default function LoginForm({ t, onSubmit, onSwitch, isSubmitting }) {
             name="password"
             type={showPassword ? 'text' : 'password'}
             autoComplete="current-password"
-            required
-            style={{ width: '100%', paddingRight: '42px' }}
-            onInvalid={handleInvalid}
-            onInput={handleInput}
+            style={{
+              width: '100%',
+              paddingRight: '42px',
+              borderColor: errors.password ? '#d93025' : undefined,
+            }}
+            onInput={() => errors.password && setErrors((prev) => ({ ...prev, password: '' }))}
           />
           <button
             type="button"
@@ -79,6 +100,7 @@ export default function LoginForm({ t, onSubmit, onSwitch, isSubmitting }) {
             <EyeIcon open={showPassword} />
           </button>
         </div>
+        {errors.password && <span style={errorStyle}>{errors.password}</span>}
       </label>
       <button className="auth-submit" type="submit" disabled={isSubmitting}>{t.authLogin}</button>
       <button className="auth-switch" type="button" onClick={onSwitch}>{t.authNoAccount}</button>

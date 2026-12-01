@@ -1,22 +1,5 @@
 import React, { useState } from 'react';
 
-function handleInvalid(e) {
-  const input = e.target;
-  if (input.validity.valueMissing) {
-    input.setCustomValidity('Заповніть це поле.');
-  } else if (input.validity.typeMismatch && input.type === 'email') {
-    input.setCustomValidity('Введіть коректну електронну адресу (наприклад, name@gmail.com).');
-  } else if (input.validity.tooShort) {
-    input.setCustomValidity(`Мінімальна довжина — ${input.minLength} символів.`);
-  } else {
-    input.setCustomValidity('');
-  }
-}
-
-function handleInput(e) {
-  e.target.setCustomValidity('');
-}
-
 function EyeIcon({ open }) {
   return open ? (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -45,39 +28,77 @@ const eyeBtnStyle = {
   opacity: 0.7,
 };
 
+const errorStyle = {
+  color: '#d93025',
+  fontSize: '0.85rem',
+  marginTop: '4px',
+  display: 'block',
+};
+
 export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [mismatchError, setMismatchError] = useState('');
+  const [errors, setErrors] = useState({});
+
+  const clearError = (field) => {
+    if (errors[field]) {
+      setErrors((prev) => ({ ...prev, [field]: '' }));
+    }
+  };
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
-    const password = formData.get('password');
-    const confirmPassword = formData.get('confirmPassword');
+    const name = (formData.get('name') || '').trim();
+    const email = (formData.get('email') || '').trim();
+    const password = formData.get('password') || '';
+    const confirmPassword = formData.get('confirmPassword') || '';
+    const newErrors = {};
 
-    if (password !== confirmPassword) {
-      setMismatchError('Паролі не співпадають.');
+    if (!name) {
+      newErrors.name = 'Заповніть це поле.';
+    }
+
+    if (!email) {
+      newErrors.email = 'Заповніть це поле.';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      newErrors.email = 'Введіть коректну електронну адресу.';
+    }
+
+    if (!password) {
+      newErrors.password = 'Заповніть це поле.';
+    } else if (password.length < 8) {
+      newErrors.password = 'Мінімальна довжина — 8 символів.';
+    }
+
+    if (!confirmPassword) {
+      newErrors.confirmPassword = 'Заповніть це поле.';
+    } else if (password !== confirmPassword) {
+      newErrors.confirmPassword = 'Паролі не співпадають.';
+    }
+
+    if (Object.keys(newErrors).length > 0) {
+      setErrors(newErrors);
       return;
     }
 
-    setMismatchError('');
+    setErrors({});
     onSubmit(e);
   };
 
   return (
-    <form className="auth-form" onSubmit={handleFormSubmit}>
+    <form className="auth-form" onSubmit={handleFormSubmit} noValidate>
       <label>
         {t.authName}
         <input
           name="name"
           type="text"
           autoComplete="name"
-          required
           maxLength={80}
-          onInvalid={handleInvalid}
-          onInput={handleInput}
+          style={{ borderColor: errors.name ? '#d93025' : undefined }}
+          onInput={() => clearError('name')}
         />
+        {errors.name && <span style={errorStyle}>{errors.name}</span>}
       </label>
       <label>
         {t.authEmail}
@@ -85,11 +106,11 @@ export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
           name="email"
           type="email"
           autoComplete="email"
-          required
           maxLength={254}
-          onInvalid={handleInvalid}
-          onInput={handleInput}
+          style={{ borderColor: errors.email ? '#d93025' : undefined }}
+          onInput={() => clearError('email')}
         />
+        {errors.email && <span style={errorStyle}>{errors.email}</span>}
       </label>
       <fieldset className="account-role-options">
         <legend>{t.accountType}</legend>
@@ -115,13 +136,14 @@ export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
             name="password"
             type={showPassword ? 'text' : 'password'}
             autoComplete="new-password"
-            minLength={8}
-            required
-            style={{ width: '100%', paddingRight: '42px' }}
-            onInvalid={handleInvalid}
-            onInput={(e) => {
-              handleInput(e);
-              if (mismatchError) setMismatchError('');
+            style={{
+              width: '100%',
+              paddingRight: '42px',
+              borderColor: errors.password ? '#d93025' : undefined,
+            }}
+            onInput={() => {
+              clearError('password');
+              clearError('confirmPassword');
             }}
           />
           <button
@@ -133,6 +155,7 @@ export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
             <EyeIcon open={showPassword} />
           </button>
         </div>
+        {errors.password && <span style={errorStyle}>{errors.password}</span>}
         <span className="auth-hint">{t.authPasswordHint}</span>
       </label>
       <label>
@@ -142,18 +165,12 @@ export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
             name="confirmPassword"
             type={showConfirm ? 'text' : 'password'}
             autoComplete="new-password"
-            minLength={8}
-            required
             style={{
               width: '100%',
               paddingRight: '42px',
-              borderColor: mismatchError ? '#d93025' : undefined,
+              borderColor: errors.confirmPassword ? '#d93025' : undefined,
             }}
-            onInvalid={handleInvalid}
-            onInput={(e) => {
-              handleInput(e);
-              if (mismatchError) setMismatchError('');
-            }}
+            onInput={() => clearError('confirmPassword')}
           />
           <button
             type="button"
@@ -164,11 +181,7 @@ export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
             <EyeIcon open={showConfirm} />
           </button>
         </div>
-        {mismatchError && (
-          <span style={{ color: '#d93025', fontSize: '0.85rem', marginTop: '4px', display: 'block' }}>
-            {mismatchError}
-          </span>
-        )}
+        {errors.confirmPassword && <span style={errorStyle}>{errors.confirmPassword}</span>}
       </label>
       <button className="auth-submit" type="submit" disabled={isSubmitting}>{t.authRegister}</button>
       <button className="auth-switch" type="button" onClick={onSwitch}>{t.authHaveAccount}</button>
