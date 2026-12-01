@@ -9,32 +9,40 @@ function toPublicUser(user) {
   return {
     ...user,
     id: user.id || user._id || '',
-    role: user.role === 'teacher' ? 'teacher' : 'student',
+    role: String(user.role || '').toLowerCase() === 'teacher' ? 'teacher' : 'student',
     savedTeachers: Array.isArray(user.savedTeachers) ? user.savedTeachers : [],
     savedCourses: Array.isArray(user.savedCourses) ? user.savedCourses : [],
   };
 }
 
+async function syncFavoritesFromServer(user) {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token || !user) return user;
+
+  try {
+    const res = await apiRequest('/favorites', { silent: true });
+    const list = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    const serverTeacherIds = list
+      .map((item) => item.teacherId ?? item.teacher?.id)
+      .filter((id) => id != null);
+
+    const merged = Array.from(new Set([...(user.savedTeachers || []), ...serverTeacherIds]));
+    const updated = toPublicUser({ ...user, savedTeachers: merged });
+    localStorage.setItem(USER_KEY, JSON.stringify(updated));
+    return updated;
+  } catch {
+    return user;
+  }
+}
+
 export async function register({ name, email, password, role = 'student' }) {
-  const data = await apiRequest('/auth/register', {
+  await apiRequest('/auth/register', {
     method: 'POST',
     body: JSON.stringify({ name, email, password, role }),
   });
 
-  const token = data.token || data.accessToken;
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  }
-
-  const rawUser = data.user || (data.id || data.email ? data : null);
-  const user = toPublicUser(rawUser);
-
-  if (user) {
-    localStorage.setItem(USER_KEY, JSON.stringify(user));
-    localStorage.setItem(SESSION_KEY, String(user.id));
-  }
-
-  return user || data;
+  // Бекенд /register не повертає JWT токен, тому одразу виконуємо вхід
+  return login({ email, password });
 }
 
 export async function login({ email, password }) {
@@ -49,11 +57,12 @@ export async function login({ email, password }) {
   }
 
   const rawUser = data.user || (data.id || data.email ? data : null);
-  const user = toPublicUser(rawUser);
+  let user = toPublicUser(rawUser);
 
   if (user) {
     localStorage.setItem(USER_KEY, JSON.stringify(user));
     localStorage.setItem(SESSION_KEY, String(user.id));
+    user = await syncFavoritesFromServer(user);
   }
 
   return user || data;
@@ -69,7 +78,23 @@ export function getCurrentUser() {
   }
 }
 
+export async function refreshCurrentUser() {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const localUser = getCurrentUser();
+  if (!token) return localUser;
+
+  try {
+    const data = await apiRequest('/auth/me', { silent: true });
+    const freshUser = toPublicUser({ ...(localUser || {}), ...(data.user || data) });
+    localStorage.setItem(USER_KEY, JSON.stringify(freshUser));
+    return await syncFavoritesFromServer(freshUser);
+  } catch {
+    return localUser;
+  }
+}
+
 export function logout() {
+  apiRequest('/auth/logout', { method: 'POST', silent: true }).catch(() => {});
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
   localStorage.removeItem(SESSION_KEY);
@@ -88,19 +113,26 @@ export async function toggleSavedTeacher(userId, teacherId) {
   if (!user) throw new Error('Увійдіть в акаунт, щоб зберігати викладачів.');
 
   const savedTeachers = Array.isArray(user.savedTeachers) ? user.savedTeachers : [];
-  const isAlreadySaved = savedTeachers.includes(teacherId);
+  const isAlreadySaved = savedTeachers.some((id) => String(id) === String(teacherId));
   const nextSavedTeachers = isAlreadySaved
-    ? savedTeachers.filter((id) => id !== teacherId)
+    ? savedTeachers.filter((id) => String(id) !== String(teacherId))
     : [...savedTeachers, teacherId];
 
-  // Синхронізуємо з бекендом /api/favorites
-  try {
-    await apiRequest('/favorites', {
-      method: isAlreadySaved ? 'DELETE' : 'POST',
-      body: JSON.stringify({ teacherId: Number(teacherId) || teacherId }),
-    });
-  } catch {
-    // Зберігаємо стан у профілі користувача навіть для статичних ID
+  const numericId = Number(teacherId);
+  if (Number.isInteger(numericId) && numericId > 0 && localStorage.getItem(TOKEN_KEY)) {
+    try {
+      if (isAlreadySaved) {
+        await apiRequest(`/favorites/${numericId}`, { method: 'DELETE', silent: true });
+      } else {
+        await apiRequest('/favorites', {
+          method: 'POST',
+          silent: true,
+          body: JSON.stringify({ teacherId: numericId }),
+        });
+      }
+    } catch {
+      // Зберігаємо стан у профілі користувача навіть якщо запису ще немає в БД
+    }
   }
 
   return updateProfile(userId, { savedTeachers: nextSavedTeachers });
@@ -111,19 +143,10 @@ export async function toggleSavedCourse(userId, courseId) {
   if (!user) throw new Error('Увійдіть в акаунт, щоб зберігати курси.');
 
   const savedCourses = Array.isArray(user.savedCourses) ? user.savedCourses : [];
-  const isAlreadySaved = savedCourses.includes(courseId);
+  const isAlreadySaved = savedCourses.some((id) => String(id) === String(courseId));
   const nextSavedCourses = isAlreadySaved
-    ? savedCourses.filter((id) => id !== courseId)
+    ? savedCourses.filter((id) => String(id) !== String(courseId))
     : [...savedCourses, courseId];
-
-  try {
-    await apiRequest('/favorites', {
-      method: isAlreadySaved ? 'DELETE' : 'POST',
-      body: JSON.stringify({ courseId: Number(courseId) || courseId }),
-    });
-  } catch {
-    // Зберігаємо стан у профілі користувача
-  }
 
   return updateProfile(userId, { savedCourses: nextSavedCourses });
 }
@@ -132,6 +155,7 @@ export const authService = {
   register,
   login,
   getCurrentUser,
+  refreshCurrentUser,
   logout,
   updateProfile,
   toggleSavedTeacher,

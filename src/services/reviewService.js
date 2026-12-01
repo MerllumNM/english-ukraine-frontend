@@ -59,8 +59,13 @@ export async function getTeacherReviews(teacherId) {
   const localForTeacher = readLocalTeacherReviews().filter(
     (rev) => String(rev.teacherId) === String(teacherId)
   );
+  const numericTeacherId = Number(teacherId);
+  if (!Number.isInteger(numericTeacherId) || numericTeacherId <= 0) {
+    return localForTeacher;
+  }
+
   try {
-    const data = await apiRequest(`/reviews/teacher/${teacherId}`, { silent: true });
+    const data = await apiRequest(`/reviews/teacher/${numericTeacherId}`, { silent: true });
     const apiList = Array.isArray(data) ? data : data?.reviews || data?.data || [];
     return mergeReviews(apiList, localForTeacher);
   } catch {
@@ -102,21 +107,21 @@ export async function createReview({ teacherId, courseId, teacherName, authorNam
   const cleanText = text.trim();
   const resolvedAuthor = authorName || storedUser?.name || storedUser?.email || 'Студент';
 
+  const numericTeacherId = Number(teacherId);
   let apiResult = null;
-  if (token) {
+  if (token && Number.isInteger(numericTeacherId) && numericTeacherId > 0) {
     try {
       apiResult = await apiRequest('/reviews', {
         method: 'POST',
         silent: true,
         body: JSON.stringify({
-          teacherId: teacherId ? Number(teacherId) : undefined,
-          courseId: courseId ? Number(courseId) : undefined,
+          teacherId: numericTeacherId,
           rating: parsedRating,
           comment: cleanText,
         }),
       });
     } catch {
-      // Фолбек на локальне збереження, якщо бекенд недоступний
+      // Фолбек на локальне збереження, якщо бекенд повернув помилку або офлайн
     }
   }
 
@@ -147,9 +152,10 @@ export async function createReview({ teacherId, courseId, teacherName, authorNam
 
 export async function deleteReview(reviewId) {
   const token = window.localStorage.getItem('token');
-  if (token) {
+  const numericReviewId = Number(reviewId);
+  if (token && Number.isInteger(numericReviewId) && numericReviewId > 0) {
     try {
-      await apiRequest(`/reviews/${reviewId}`, { method: 'DELETE', silent: true });
+      await apiRequest(`/reviews/${numericReviewId}`, { method: 'DELETE', silent: true });
     } catch {
       // Ігноруємо, якщо на бекенді немає запису або сервер офлайн
     }
