@@ -48,9 +48,25 @@ const eyeBtnStyle = {
 export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [mismatchError, setMismatchError] = useState('');
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    const password = formData.get('password');
+    const confirmPassword = formData.get('confirmPassword');
+
+    if (password !== confirmPassword) {
+      setMismatchError('Паролі не співпадають.');
+      return;
+    }
+
+    setMismatchError('');
+    onSubmit(e);
+  };
 
   return (
-    <form className="auth-form" onSubmit={onSubmit}>
+    <form className="auth-form" onSubmit={handleFormSubmit}>
       <label>
         {t.authName}
         <input
@@ -103,7 +119,10 @@ export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
             required
             style={{ width: '100%', paddingRight: '42px' }}
             onInvalid={handleInvalid}
-            onInput={handleInput}
+            onInput={(e) => {
+              handleInput(e);
+              if (mismatchError) setMismatchError('');
+            }}
           />
           <button
             type="button"
@@ -125,9 +144,16 @@ export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
             autoComplete="new-password"
             minLength={8}
             required
-            style={{ width: '100%', paddingRight: '42px' }}
+            style={{
+              width: '100%',
+              paddingRight: '42px',
+              borderColor: mismatchError ? '#d93025' : undefined,
+            }}
             onInvalid={handleInvalid}
-            onInput={handleInput}
+            onInput={(e) => {
+              handleInput(e);
+              if (mismatchError) setMismatchError('');
+            }}
           />
           <button
             type="button"
@@ -138,6 +164,11 @@ export default function RegisterForm({ t, onSubmit, onSwitch, isSubmitting }) {
             <EyeIcon open={showConfirm} />
           </button>
         </div>
+        {mismatchError && (
+          <span style={{ color: '#d93025', fontSize: '0.85rem', marginTop: '4px', display: 'block' }}>
+            {mismatchError}
+          </span>
+        )}
       </label>
       <button className="auth-submit" type="submit" disabled={isSubmitting}>{t.authRegister}</button>
       <button className="auth-switch" type="button" onClick={onSwitch}>{t.authHaveAccount}</button>
