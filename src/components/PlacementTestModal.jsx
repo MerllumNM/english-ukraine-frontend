@@ -1,17 +1,73 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import defaultQuestions from '../data/placementTestQuestions.js';
+import courses from '../data/courses.js';
+import teachers from '../data/teachers.js';
 import { quizService } from '../services/quizService.js';
 
-// Збалансована шкала оцінювання
+const LEVEL_RANK = { A1: 1, A2: 2, B1: 3, B2: 4, C1: 5, C2: 6 };
+
 function getResultLevel(correctAnswers) {
-  if (correctAnswers <= 2) return 'A1'; // 0–2 бали
-  if (correctAnswers <= 4) return 'A2'; // 3–4 бали
-  if (correctAnswers <= 6) return 'B1'; // 5–6 балів
-  if (correctAnswers <= 8) return 'B2'; // 7–8 балів
-  return 'C1';                          // 9–10 балів
+  if (correctAnswers <= 2) return 'A1';
+  if (correctAnswers <= 4) return 'A2';
+  if (correctAnswers <= 6) return 'B1';
+  if (correctAnswers <= 8) return 'B2';
+  return 'C1';
 }
 
-export default function PlacementTestModal({ language, t, onClose, onFindTeacher }) {
+function getLocalized(value, language) {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  return value[language] || value.uk || value.en || '';
+}
+
+function matchesLevelRange(rangeStr, targetLevel) {
+  const targetRank = LEVEL_RANK[targetLevel] || 3;
+  if (!rangeStr) return true;
+  const parts = String(rangeStr).split(/[–-]/).map((s) => LEVEL_RANK[s.trim()] || 0);
+  const min = parts[0] || 1;
+  const max = parts[parts.length - 1] || min;
+  return targetRank >= min && targetRank <= max;
+}
+
+function pickRecommendedCourseAndTeacher(level, language) {
+  const matchingCourses = courses.filter((c) => matchesLevelRange(c.level, level));
+  const bestCourse = (matchingCourses.length ? matchingCourses : courses)
+    .slice()
+    .sort((a, b) => (b.rating || 0) - (a.rating || 0))[0];
+
+  const matchingTeachers = teachers.filter((t) => matchesLevelRange(t.level, level));
+  const bestTeacher = (matchingTeachers.length ? matchingTeachers : teachers)
+    .slice()
+    .sort((a, b) => (b.rating || 0) - (a.rating || 0))[0];
+
+  return {
+    course: bestCourse
+      ? {
+          id: bestCourse.id,
+          title: getLocalized(bestCourse.title, language),
+          level: bestCourse.level
+        }
+      : null,
+    teacher: bestTeacher
+      ? {
+          id: bestTeacher.id,
+          name: getLocalized(bestTeacher.name, language),
+          specialty: getLocalized(bestTeacher.specialty, language),
+          level: bestTeacher.level
+        }
+      : null
+  };
+}
+
+export default function PlacementTestModal({
+  language = 'uk',
+  t = {},
+  onClose,
+  onFindTeacher,
+  onOpenCourse,
+  onOpenTeacher,
+  onNavigate
+}) {
   const [questions, setQuestions] = useState(defaultQuestions);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -20,10 +76,9 @@ export default function PlacementTestModal({ language, t, onClose, onFindTeacher
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [answers, setAnswers] = useState(() => Array(defaultQuestions.length).fill(null));
   const [result, setResult] = useState(null);
-  const [recommendations, setRecommendations] = useState(null);
+  const [matchedPlan, setMatchedPlan] = useState(null);
   const dialogRef = useRef(null);
 
-  // Завантаження питань з API з фолбеком на локальний файл
   const loadQuestions = useCallback(async () => {
     setIsLoading(true);
     setApiError('');
@@ -104,28 +159,18 @@ export default function PlacementTestModal({ language, t, onClose, onFindTeacher
       0
     );
 
+    let finalScore = correctAnswers;
     try {
       const apiResponse = await quizService.submitQuizAnswers(answers);
-      const finalScore = typeof apiResponse?.correctAnswers === 'number' ? apiResponse.correctAnswers : correctAnswers;
-      
-      // Рахуємо рівень за нашою збалансованою шкалою
-      const finalLevel = getResultLevel(finalScore);
-
-      setResult({ correctAnswers: finalScore, level: finalLevel });
-
-      if (apiResponse?.recommendations) {
-        setRecommendations(apiResponse.recommendations);
-      } else {
-        try {
-          const recs = await quizService.getRecommendations(finalLevel);
-          setRecommendations(recs);
-        } catch {
-          // Пропускаємо рекомендації при помилці
-        }
+      if (typeof apiResponse?.correctAnswers === 'number') {
+        finalScore = apiResponse.correctAnswers;
       }
     } catch {
-      setResult({ correctAnswers, level: getResultLevel(correctAnswers) });
+      // Використовуємо локальний підрахунок
     } finally {
+      const finalLevel = getResultLevel(finalScore);
+      setResult({ correctAnswers: finalScore, level: finalLevel });
+      setMatchedPlan(pickRecommendedCourseAndTeacher(finalLevel, language));
       setIsSubmitting(false);
     }
   }
@@ -134,12 +179,37 @@ export default function PlacementTestModal({ language, t, onClose, onFindTeacher
     setCurrentQuestion(0);
     setAnswers(Array(questions.length).fill(null));
     setResult(null);
-    setRecommendations(null);
+    setMatchedPlan(null);
   }
 
-  const questionPrompt = typeof question?.prompt === 'object'
-    ? (question.prompt[language] || question.prompt.uk || question.prompt.en)
-    : (question?.prompt || question?.question || '');
+  function handleOpenRecommendedCourse() {
+    const courseId = matchedPlan?.course?.id;
+    onClose();
+    if (onOpenCourse && courseId) {
+      onOpenCourse(courseId);
+    } else if (onNavigate && courseId) {
+      onNavigate('/courses', { openItemId: courseId });
+    }
+  }
+
+  function handleOpenRecommendedTeacher() {
+    const teacherId = matchedPlan?.teacher?.id;
+    onClose();
+    if (onOpenTeacher && teacherId) {
+      onOpenTeacher(teacherId);
+    } else if (onNavigate && teacherId) {
+      onNavigate('/teachers', { openItemId: teacherId });
+    } else if (onFindTeacher) {
+      onFindTeacher();
+    }
+  }
+
+  const questionPrompt = useMemo(() => {
+    if (!question) return '';
+    return typeof question.prompt === 'object'
+      ? (question.prompt[language] || question.prompt.uk || question.prompt.en)
+      : (question.prompt || question.question || '');
+  }, [question, language]);
 
   return (
     <div
@@ -159,7 +229,7 @@ export default function PlacementTestModal({ language, t, onClose, onFindTeacher
         <button
           className="placement-test-close"
           type="button"
-          aria-label={t.closeDetails}
+          aria-label={t.closeDetails || 'Закрити'}
           onClick={requestClose}
         >
           ×
@@ -188,7 +258,7 @@ export default function PlacementTestModal({ language, t, onClose, onFindTeacher
 
         {isLoading ? (
           <div style={{ textAlign: 'center', padding: '3rem 1rem' }}>
-            <p style={{ fontSize: '1.1rem', opacity: 0.8 }}>{(t && t.loading) || 'Завантаження питань тесту...'}</p>
+            <p style={{ fontSize: '1.1rem', opacity: 0.8 }}>{t.loading || 'Завантаження питань тесту...'}</p>
           </div>
         ) : result ? (
           <div className="placement-test-result">
@@ -201,21 +271,53 @@ export default function PlacementTestModal({ language, t, onClose, onFindTeacher
             </p>
             <p className="section-eyebrow">{t.placementTestEstimatedLevel}</p>
             <p className="placement-test-level">{result.level}</p>
-            <p className="placement-test-level-description">{t.placementTestLevelDescriptions[result.level]}</p>
+            <p className="placement-test-level-description">{t.placementTestLevelDescriptions?.[result.level]}</p>
             <p className="placement-test-scale">Шкала: 0–2 — A1, 3–4 — A2, 5–6 — B1, 7–8 — B2, 9–10 — C1.</p>
 
-            {recommendations && (
-              <div className="placement-test-recommendations" style={{ marginTop: '1.5rem', textAlign: 'left' }}>
-                <p className="section-eyebrow" style={{ marginBottom: '0.5rem' }}>Рекомендовано для вас:</p>
-                {recommendations.teachers?.length > 0 && (
-                  <p style={{ fontSize: '0.95rem' }}>
-                    <strong>Викладачі:</strong> {recommendations.teachers.map((item) => item.name).join(', ')}
-                  </p>
+            {matchedPlan && (
+              <div
+                className="placement-test-recommendations"
+                style={{
+                  marginTop: '1.25rem',
+                  padding: '1rem',
+                  borderRadius: '14px',
+                  border: '1px solid rgba(139, 168, 136, 0.35)',
+                  textAlign: 'left',
+                  display: 'grid',
+                  gap: '0.75rem'
+                }}
+              >
+                <p className="section-eyebrow" style={{ margin: 0 }}>
+                  {language === 'en' ? 'Recommended for your level' : 'Рекомендовано під ваш рівень'}
+                </p>
+
+                {matchedPlan.course && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div>
+                      <div style={{ fontSize: '0.8rem', opacity: 0.75 }}>
+                        {language === 'en' ? 'Course' : 'Курс'} · {matchedPlan.course.level}
+                      </div>
+                      <strong>{matchedPlan.course.title}</strong>
+                    </div>
+                    <button className="secondary-button" type="button" onClick={handleOpenRecommendedCourse}>
+                      {t.viewCourse || (language === 'en' ? 'View course' : 'Переглянути курс')}
+                    </button>
+                  </div>
                 )}
-                {recommendations.courses?.length > 0 && (
-                  <p style={{ fontSize: '0.95rem' }}>
-                    <strong>Курси:</strong> {recommendations.courses.map((item) => item.title).join(', ')}
-                  </p>
+
+                {matchedPlan.teacher && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div>
+                      <div style={{ fontSize: '0.8rem', opacity: 0.75 }}>
+                        {language === 'en' ? 'Teacher' : 'Викладач'} · {matchedPlan.teacher.level}
+                      </div>
+                      <strong>{matchedPlan.teacher.name}</strong>
+                      <div style={{ fontSize: '0.85rem', opacity: 0.8 }}>{matchedPlan.teacher.specialty}</div>
+                    </div>
+                    <button className="secondary-button" type="button" onClick={handleOpenRecommendedTeacher}>
+                      {t.viewTeacherProfile || (language === 'en' ? 'View profile' : 'Профіль викладача')}
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -224,7 +326,11 @@ export default function PlacementTestModal({ language, t, onClose, onFindTeacher
               <button className="secondary-button" type="button" onClick={retry}>
                 {t.placementTestRetry}
               </button>
-              <button className="auth-submit" type="button" onClick={onFindTeacher}>
+              <button
+                className="auth-submit"
+                type="button"
+                onClick={onFindTeacher || handleOpenRecommendedTeacher}
+              >
                 {t.placementTestFindTeacher}
               </button>
             </div>
@@ -269,7 +375,7 @@ export default function PlacementTestModal({ language, t, onClose, onFindTeacher
                 onClick={advance}
               >
                 {isSubmitting
-                  ? ((t && t.submitting) || 'Обробка...')
+                  ? (t.submitting || 'Обробка...')
                   : currentQuestion === questions.length - 1
                   ? t.placementTestFinish
                   : t.placementTestNext}

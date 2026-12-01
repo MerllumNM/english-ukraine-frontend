@@ -3,11 +3,42 @@ import SavedButton from './SavedButton.jsx';
 import CourseReviewsPanel from './CourseReviewsPanel.jsx';
 import RatingStars from './RatingStars.jsx';
 import { createReview, getTeacherReviews } from '../services/reviewService.js';
+import { bookTrialLesson } from '../services/trialLessonService.js';
+import {
+  calculateCheckoutSummary,
+  initiateCoursePayment,
+  validatePromoCode
+} from '../services/paymentService.js';
+
+const UAH_RATE = 45;
 
 function getLocalized(value, language) {
   if (!value) return '';
   if (typeof value === 'string') return value;
   return value[language] || value.uk || value.en || '';
+}
+
+function formatModalPrice(eurAmount, isCourse, language, t) {
+  if (eurAmount == null || Number.isNaN(Number(eurAmount))) {
+    return (t && t.priceNotAvailable) || 'Ціна за запитом';
+  }
+  const period = isCourse
+    ? (language === 'en' ? '/ month' : ((t && t.perMonth) || '/ міс'))
+    : (language === 'en' ? '/ lesson' : ((t && t.perLesson) || '/ урок'));
+  if (language === 'en') {
+    return `${Number(eurAmount)} € ${period}`;
+  }
+  const uah = Math.round((Number(eurAmount) * UAH_RATE) / 10) * 10;
+  return `${uah.toLocaleString('uk-UA')} грн ${period}`;
+}
+
+function formatReviewDate(date, language) {
+  if (!date) return '';
+  return new Intl.DateTimeFormat(language === 'uk' ? 'uk-UA' : 'en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric'
+  }).format(new Date(date));
 }
 
 function ListSection({ title, items }) {
@@ -31,18 +62,38 @@ export default function DetailsModal({
   isSaved,
   onToggleSaved,
   onClose,
+  onNavigate,
   user,
   onRequestAuth,
   focusReview = false
 }) {
   const dialogRef = useRef(null);
   const firstStarRef = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  const [toastText, setToastText] = useState('');
   const [reviewRating, setReviewRating] = useState(0);
   const [reviewText, setReviewText] = useState('');
   const [reviewMessage, setReviewMessage] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Живий рейтинг та список відгуків викладача
+  const [showCheckout, setShowCheckout] = useState(false);
+  const [planMonths, setPlanMonths] = useState(1);
+  const [studentName, setStudentName] = useState(user?.name || '');
+  const [studentEmail, setStudentEmail] = useState(user?.email || '');
+  const [studentPhone, setStudentPhone] = useState('');
+  const [promoInput, setPromoInput] = useState('');
+  const [promoStatus, setPromoStatus] = useState({ valid: false, discountRate: 0, message: '' });
+  const [checkoutError, setCheckoutError] = useState('');
+  const [isPaying, setIsPaying] = useState(false);
+  const [paymentReceipt, setPaymentReceipt] = useState(null);
+
+  const [trialDate, setTrialDate] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10));
+  const [trialTimeSlot, setTrialTimeSlot] = useState('18:00');
+  const [trialFormat, setTrialFormat] = useState('Online');
+  const [trialNote, setTrialNote] = useState('');
+  const [trialMessage, setTrialMessage] = useState(null);
+
   const [liveRating, setLiveRating] = useState(typeof item.rating === 'number' ? item.rating : 5.0);
   const [reviewsCount, setReviewsCount] = useState(item.reviewsCount || 0);
   const [teacherReviews, setTeacherReviews] = useState([]);
@@ -57,8 +108,32 @@ export default function DetailsModal({
   const format = getLocalized(item.format, language);
 
   const price = type === 'course' ? item.price : item.hourlyRate;
-  const period = type === 'course' ? (t && t.perMonth) || '/міс' : (t && t.perLesson) || '/урок';
+  const formattedPrice = formatModalPrice(price, type === 'course', language, t);
   const ratingVal = Number(liveRating || 0).toFixed(1);
+
+  const checkoutSummary = calculateCheckoutSummary({
+    baseEurPrice: item.price,
+    planMonths,
+    appliedPromoRate: promoStatus.valid ? promoStatus.discountRate : 0,
+    language
+  });
+
+  useEffect(() => {
+    if (user?.name) setStudentName((prev) => prev || user.name);
+    if (user?.email) setStudentEmail((prev) => prev || user.email);
+  }, [user]);
+
+  function triggerToast(message) {
+    setToastText(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastText(''), 2400);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -82,7 +157,6 @@ export default function DetailsModal({
     }
   }, [focusReview, type]);
 
-  // Підтягуємо актуальні відгуки та рейтинг викладача при відкритті модалки
   useEffect(() => {
     if (type !== 'teacher' || !item?.id) return;
     let active = true;
@@ -105,6 +179,109 @@ export default function DetailsModal({
     loadTeacherReviews();
     return () => { active = false; };
   }, [type, item]);
+
+  function handleApplyPromo() {
+    const checked = validatePromoCode(promoInput, language);
+    setPromoStatus(checked);
+  }
+
+  async function handleToggleSavedWithToast() {
+    if (!onToggleSaved) return;
+    await onToggleSaved();
+    if (user) {
+      triggerToast(
+        isSaved
+          ? (language === 'en' ? 'Removed from saved' : 'Видалено зі збережених')
+          : (language === 'en' ? 'Saved to profile' : 'Збережено у профіль')
+      );
+    }
+  }
+
+  async function handleConfirmOrder(event) {
+    event.preventDefault();
+    if (!user) {
+      if (onRequestAuth) onRequestAuth();
+      return;
+    }
+
+    setCheckoutError('');
+    setIsPaying(true);
+
+    try {
+      const record = await initiateCoursePayment({
+        user,
+        course: item,
+        courseTitle: title,
+        planMonths,
+        appliedPromoRate: promoStatus.valid ? promoStatus.discountRate : 0,
+        promoCode: promoInput,
+        studentName,
+        studentEmail,
+        studentPhone,
+        language
+      });
+
+      setShowCheckout(false);
+      setPaymentReceipt({
+        orderId: record.orderId,
+        amount: record.paidAmount,
+        months: record.planMonths
+      });
+      triggerToast(language === 'en' ? 'Payment succeeded ✓' : 'Оплату зараховано ✓');
+    } catch (err) {
+      setCheckoutError(err.message || (language === 'en' ? 'Payment failed.' : 'Помилка оплати.'));
+    } finally {
+      setIsPaying(false);
+    }
+  }
+
+  function handleBookTrial(event) {
+    event.preventDefault();
+    if (!user) {
+      setTrialMessage({
+        type: 'info',
+        text: language === 'en' ? 'Sign in to book a trial lesson.' : 'Увійдіть в акаунт, щоб записатися на пробний урок.'
+      });
+      if (onRequestAuth) onRequestAuth();
+      return;
+    }
+
+    try {
+      const booked = bookTrialLesson({
+        user,
+        teacherId: item.id,
+        teacherName: title || 'Викладач',
+        date: trialDate,
+        timeSlot: trialTimeSlot,
+        format: trialFormat,
+        note: trialNote
+      });
+      setTrialNote('');
+      setTrialMessage({
+        type: 'success',
+        link: booked.meetingLink,
+        text: language === 'en'
+          ? 'Free trial lesson booked! Check your Profile.'
+          : 'Безкоштовний пробний урок заброньовано! Посилання та деталі вже в профілі.'
+      });
+      triggerToast(language === 'en' ? 'Trial lesson booked ✓' : 'Записано на пробний урок ✓');
+    } catch (err) {
+      setTrialMessage({
+        type: 'error',
+        text: err.message || (language === 'en' ? 'Failed to book trial lesson.' : 'Не вдалося записатися.')
+      });
+    }
+  }
+
+  function goToProfile() {
+    onClose();
+    if (onNavigate) {
+      onNavigate('/profile');
+    } else {
+      window.history.pushState({}, '', '/profile');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  }
 
   async function submitReview(event) {
     event.preventDefault();
@@ -135,13 +312,11 @@ export default function DetailsModal({
         text: reviewText
       });
 
-      // Оновлюємо рейтинг у модалці миттєво
       if (result?.updatedRating) {
         setLiveRating(result.updatedRating.averageRating);
         setReviewsCount(result.updatedRating.reviewsCount);
       }
 
-      // Додаємо новий відгук у список прямо в модалці
       const createdEntry = {
         id: result?.data?.id || Date.now(),
         rating: reviewRating,
@@ -154,6 +329,7 @@ export default function DetailsModal({
       setReviewRating(0);
       setReviewText('');
       setReviewMessage({ type: 'success', text: (t && t.reviewSubmitSuccess) || 'Відгук успішно додано!' });
+      triggerToast(language === 'en' ? 'Review posted ✓' : 'Відгук додано ✓');
     } catch (error) {
       console.error('Unable to save review.', error);
       setReviewMessage({ type: 'error', text: error.message || (t && t.reviewSubmitError) || 'Не вдалося зберегти відгук.' });
@@ -187,22 +363,169 @@ export default function DetailsModal({
             />
           )}
           <div className="details-heading">
-            <p className="section-eyebrow">{type === 'course' ? item.school || 'Lingo' : specialty || category}</p>
+            <p className="section-eyebrow">{type === 'course' ? item.school || 'L.e.v.e.l' : specialty || category}</p>
             <h2 id="details-title">{title}</h2>
             <div className="details-summary">
               {type === 'course' && <span>{(t && t.catalogLevel) || 'Рівень'}: {item.level || 'A1–C2'}</span>}
               <span>{type === 'course' ? category : item.level || 'A1–C2'}</span>
               <span className="details-rating">★ {ratingVal} {reviewsCount > 0 ? `(${reviewsCount})` : ''}</span>
-              <span>{price != null ? `${price} € ${period}` : ((t && t.priceNotAvailable) || 'Ціна за запитом')}</span>
+              <span>{formattedPrice}</span>
             </div>
             <p>{description}</p>
           </div>
         </div>
         <div className="details-body">
-          <div className="details-actions">
-            <SavedButton type={type} isSaved={isSaved} t={t} onToggle={onToggleSaved} />
-            <span className="details-demo-note">{type === 'course' ? t && t.demoOnly : t && t.teacherDemoOnly}</span>
+          <div className="details-actions" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
+            <SavedButton type={type} isSaved={isSaved} t={t} onToggle={handleToggleSavedWithToast} />
+            {type === 'course' && (
+              <button
+                className="teacher-review-submit"
+                type="button"
+                onClick={() => {
+                  if (!user && onRequestAuth) {
+                    onRequestAuth();
+                    return;
+                  }
+                  setShowCheckout((prev) => !prev);
+                }}
+              >
+                {language === 'en' ? 'Buy course' : 'Купити курс'}
+              </button>
+            )}
           </div>
+
+          {paymentReceipt && (
+            <div
+              className="teacher-review-message is-success lingo-pop-in"
+              role="status"
+              style={{ marginTop: '0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}
+            >
+              <div>
+                <strong>{language === 'en' ? 'Payment confirmed ✓' : 'Оплату підтверджено ✓'}</strong>
+                <div style={{ fontSize: '0.85rem', opacity: 0.9 }}>
+                  #{paymentReceipt.orderId} · {paymentReceipt.months} {language === 'en' ? 'month(s)' : 'міс.'} · {paymentReceipt.amount}
+                </div>
+              </div>
+              <button type="button" className="secondary-button" onClick={goToProfile}>
+                {language === 'en' ? 'Open Profile' : 'Відкрити профіль'}
+              </button>
+            </div>
+          )}
+
+          {type === 'course' && showCheckout && (
+            <form
+              className="teacher-review-form lingo-pop-in"
+              onSubmit={handleConfirmOrder}
+              style={{ marginTop: '1rem', padding: '1rem', borderRadius: '14px', border: '1px solid rgba(139, 168, 136, 0.4)' }}
+            >
+              <strong style={{ display: 'block', marginBottom: '0.65rem' }}>
+                {language === 'en' ? 'Choose plan & details' : 'Оберіть тариф і дані покупця'}
+              </strong>
+
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
+                <button
+                  type="button"
+                  className={planMonths === 1 ? 'teacher-review-submit' : 'secondary-button'}
+                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.85rem' }}
+                  onClick={() => setPlanMonths(1)}
+                >
+                  {language === 'en' ? '1 month' : '1 місяць'}
+                </button>
+                <button
+                  type="button"
+                  className={planMonths === 3 ? 'teacher-review-submit' : 'secondary-button'}
+                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.85rem' }}
+                  onClick={() => setPlanMonths(3)}
+                >
+                  {language === 'en' ? '3 months (-10%)' : '3 місяці (-10%)'}
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.6rem', marginBottom: '0.75rem' }}>
+                <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.85rem' }}>
+                  <span>{language === 'en' ? 'Full name' : 'Ім’я та прізвище'}</span>
+                  <input
+                    type="text"
+                    value={studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    required
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.85rem' }}>
+                  <span>Email</span>
+                  <input
+                    type="email"
+                    value={studentEmail}
+                    onChange={(e) => setStudentEmail(e.target.value)}
+                    required
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.85rem' }}>
+                  <span>{language === 'en' ? 'Phone (optional)' : 'Телефон (необов’язково)'}</span>
+                  <input
+                    type="tel"
+                    value={studentPhone}
+                    onChange={(e) => setStudentPhone(e.target.value)}
+                    placeholder="+380..."
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.35rem' }}>
+                <input
+                  type="text"
+                  value={promoInput}
+                  onChange={(e) => setPromoInput(e.target.value)}
+                  placeholder={language === 'en' ? 'Promo code' : 'Промокод'}
+                  style={{ flex: '1 1 180px' }}
+                />
+                <button
+                  type="button"
+                  className="secondary-button"
+                  style={{ padding: '0.45rem 0.85rem', fontSize: '0.85rem' }}
+                  onClick={handleApplyPromo}
+                >
+                  {language === 'en' ? 'Apply' : 'Перевірити'}
+                </button>
+              </div>
+
+              <div style={{ fontSize: '0.78rem', opacity: 0.72, marginBottom: '0.55rem' }}>
+                {language === 'en' ? 'Codes: 5OPKA, LINGO10, 42BRATUH' : 'Коди: 5OPKA, LINGO10, 42BRATUH'}
+              </div>
+
+              {promoStatus.message && (
+                <p
+                  className={`teacher-review-message ${promoStatus.valid ? 'is-success' : 'is-error'}`}
+                  style={{ marginBottom: '0.75rem', fontSize: '0.85rem' }}
+                >
+                  {promoStatus.message}
+                </p>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0.75rem 0', fontSize: '0.98rem' }}>
+                <span>{language === 'en' ? 'Total:' : 'Разом до сплати:'}</span>
+                <strong>{checkoutSummary.formattedTotal}</strong>
+              </div>
+
+              {checkoutError && (
+                <p className="teacher-review-message is-error" role="alert" style={{ marginBottom: '0.75rem' }}>
+                  {checkoutError}
+                </p>
+              )}
+
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <button className="teacher-review-submit" type="submit" disabled={isPaying}>
+                  {isPaying
+                    ? (language === 'en' ? 'Creating order...' : 'Створення замовлення...')
+                    : (language === 'en' ? `Pay ${checkoutSummary.formattedTotal}` : `Оплатити ${checkoutSummary.formattedTotal}`)}
+                </button>
+                <button className="secondary-button" type="button" onClick={() => setShowCheckout(false)}>
+                  {language === 'en' ? 'Cancel' : 'Скасувати'}
+                </button>
+              </div>
+            </form>
+          )}
+
           <section className="details-section">
             <h3>{type === 'course' ? (t && t.aboutItem) || 'Про курс' : (t && t.aboutTeacher) || 'Про викладача'}</h3>
             <p>{fullDescription || description}</p>
@@ -210,18 +533,18 @@ export default function DetailsModal({
           <dl className="details-facts">
             {type === 'course' ? (
               <>
-                <div><dt>{(t && t.catalogSchool) || 'Школа'}</dt><dd>{item.school || 'Lingo'}</dd></div>
+                <div><dt>{(t && t.catalogSchool) || 'Школа'}</dt><dd>{item.school || 'L.e.v.e.l'}</dd></div>
                 <div><dt>{(t && t.catalogLevel) || 'Рівень'}</dt><dd>{item.level || 'A1–C2'}</dd></div>
                 <div><dt>{(t && t.catalogCategory) || 'Категорія'}</dt><dd>{category}</dd></div>
                 {duration && <div><dt>{(t && t.courseDuration) || 'Тривалість'}</dt><dd>{duration}</dd></div>}
                 {format && <div><dt>{(t && t.courseFormat) || 'Формат'}</dt><dd>{format}</dd></div>}
                 {item.lessonCount && <div><dt>{(t && t.courseLessons) || 'Занять'}</dt><dd>{item.lessonCount}</dd></div>}
-                {item.price != null && <div><dt>{(t && t.catalogPrice) || 'Ціна'}</dt><dd>{item.price} € {period}</dd></div>}
+                {item.price != null && <div><dt>{(t && t.catalogPrice) || 'Ціна'}</dt><dd>{formattedPrice}</dd></div>}
               </>
             ) : (
               <>
                 <div><dt>{(t && t.teacherExperience) || 'Досвід'}</dt><dd>{item.experienceYears || 1} {(t && t.years) || 'р.'}</dd></div>
-                {item.hourlyRate != null && <div><dt>{(t && t.catalogPrice) || 'Ціна'}</dt><dd>{item.hourlyRate} € {period}</dd></div>}
+                {item.hourlyRate != null && <div><dt>{(t && t.catalogPrice) || 'Ціна'}</dt><dd>{formattedPrice}</dd></div>}
                 <div><dt>{(t && t.catalogLevel) || 'Рівень'}</dt><dd>{item.level || 'A1–C2'}</dd></div>
                 {format && <div><dt>{(t && t.teacherFormat) || 'Формат'}</dt><dd>{Array.isArray(format) ? format.join(', ') : format}</dd></div>}
               </>
@@ -249,6 +572,75 @@ export default function DetailsModal({
               <ListSection title={(t && t.teacherLanguages) || 'Мови викладання'} items={item.languages} />
               <ListSection title={(t && t.teacherSpecialties) || 'Спеціалізація'} items={item.specializations} />
               <ListSection title={(t && t.teacherEducation) || 'Освіта'} items={item.education} />
+
+              <section className="details-section" aria-labelledby="trial-lesson-title">
+                <h3 id="trial-lesson-title">
+                  {language === 'en' ? 'Book a free trial lesson' : 'Записатися на безкоштовний пробний урок'}
+                </h3>
+                <form className="teacher-review-form" onSubmit={handleBookTrial}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem' }}>
+                    <label style={{ display: 'grid', gap: '0.35rem', fontSize: '0.9rem' }}>
+                      <span>{language === 'en' ? 'Date' : 'Дата'}</span>
+                      <input
+                        type="date"
+                        value={trialDate}
+                        onChange={(e) => setTrialDate(e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label style={{ display: 'grid', gap: '0.35rem', fontSize: '0.9rem' }}>
+                      <span>{language === 'en' ? 'Time' : 'Час'}</span>
+                      <input
+                        type="time"
+                        value={trialTimeSlot}
+                        onChange={(e) => setTrialTimeSlot(e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label style={{ display: 'grid', gap: '0.35rem', fontSize: '0.9rem' }}>
+                      <span>{language === 'en' ? 'Format' : 'Формат'}</span>
+                      <select
+                        value={trialFormat}
+                        onChange={(e) => setTrialFormat(e.target.value)}
+                      >
+                        <option value="Online">{language === 'en' ? 'Online' : 'Онлайн'}</option>
+                        <option value="Offline">{language === 'en' ? 'Offline' : 'Офлайн'}</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className="teacher-review-label" htmlFor="trial-lesson-note">
+                    {language === 'en' ? 'Goal or note (optional)' : 'Ціль або примітка (необов’язково)'}
+                  </label>
+                  <input
+                    id="trial-lesson-note"
+                    type="text"
+                    maxLength={200}
+                    value={trialNote}
+                    onChange={(e) => setTrialNote(e.target.value)}
+                    placeholder={language === 'en' ? 'e.g. Speaking practice, B1' : 'Наприклад: розмовна практика, рівень B1'}
+                  />
+                  <div className="teacher-review-form-footer" style={{ marginTop: '0.75rem' }}>
+                    <button className="teacher-review-submit" type="submit">
+                      {language === 'en' ? 'Book free trial' : 'Записатися безкоштовно'}
+                    </button>
+                  </div>
+                  {trialMessage && (
+                    <div
+                      className={`teacher-review-message is-${trialMessage.type} lingo-pop-in`}
+                      role={trialMessage.type === 'error' ? 'alert' : 'status'}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}
+                    >
+                      <span>{trialMessage.text}</span>
+                      {trialMessage.type === 'success' && (
+                        <button type="button" className="secondary-button" onClick={goToProfile}>
+                          {language === 'en' ? 'Open Profile' : 'Відкрити профіль'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </form>
+              </section>
+
               <section className="teacher-review-section" aria-labelledby="teacher-review-title">
                 <h3 id="teacher-review-title">{(t && t.rateTeacher) || 'Оцінити викладача'}</h3>
                 <form className="teacher-review-form" onSubmit={submitReview}>
@@ -280,30 +672,51 @@ export default function DetailsModal({
                     </button>
                   </div>
                   {reviewMessage && (
-                    <p className={`teacher-review-message is-${reviewMessage.type}`} role={reviewMessage.type === 'error' ? 'alert' : 'status'}>
+                    <p className={`teacher-review-message is-${reviewMessage.type} lingo-pop-in`} role={reviewMessage.type === 'error' ? 'alert' : 'status'}>
                       {reviewMessage.text}
                     </p>
                   )}
                 </form>
 
                 {teacherReviews.length > 0 && (
-                  <div className="teacher-reviews-list" style={{ marginTop: '1.25rem' }}>
-                    <h4>{(t && t.studentReviews) || 'Відгуки студентів'} ({teacherReviews.length})</h4>
-                    {teacherReviews.map((rev, idx) => (
-                      <div key={rev.id || idx} className="teacher-review-item" style={{ padding: '0.75rem 0', borderBottom: '1px solid rgba(0,0,0,0.08)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
-                          <strong>{rev.user?.name || rev.authorName || 'Студент'}</strong>
-                          <span>{'★'.repeat(rev.rating || 5)}</span>
-                        </div>
-                        <p style={{ margin: 0 }}>{rev.comment || rev.text}</p>
-                      </div>
-                    ))}
+                  <div className="course-reviews-list" style={{ marginTop: '1.25rem' }}>
+                    {teacherReviews.map((rev, idx) => {
+                      const author = rev.user?.name || rev.authorName || 'Студент';
+                      const rating = Number(rev.rating) || 5;
+                      const dateStr = formatReviewDate(rev.createdAt || rev.date, language);
+                      return (
+                        <article className="course-review-card" key={rev.id || idx}>
+                          <div className="course-review-card-heading">
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                              <span className="review-avatar" style={{ width: '28px', height: '28px', fontSize: '0.85rem' }} aria-hidden="true">
+                                {author.charAt(0).toUpperCase()}
+                              </span>
+                              <strong>{author}</strong>
+                            </span>
+                            {dateStr && <time>{dateStr}</time>}
+                          </div>
+                          <div className="review-stars">
+                            {Array.from({ length: 5 }, (_, index) => (
+                              <span className={index < rating ? 'is-filled' : ''} key={index} aria-hidden="true">★</span>
+                            ))}
+                          </div>
+                          <p>{rev.comment || rev.text}</p>
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </section>
             </>
           )}
         </div>
+
+        {toastText && (
+          <div className="lingo-toast" role="status" aria-live="polite">
+            <span className="lingo-toast-dot" aria-hidden="true"></span>
+            <span>{toastText}</span>
+          </div>
+        )}
       </section>
     </div>
   );

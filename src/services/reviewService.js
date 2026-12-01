@@ -1,35 +1,83 @@
 import { apiRequest } from '../api/client';
 
 const REVIEWS_EVENT = 'english-ukraine-reviews-updated';
+const TEACHER_REVIEWS_KEY = 'english-ukraine-teacher-reviews-v1';
+const CURRENT_USER_KEY = 'lingo-current-user-v1';
 
-// 1. Отримати всі відгуки з бази
+function readLocalTeacherReviews() {
+  try {
+    const raw = window.localStorage.getItem(TEACHER_REVIEWS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalTeacherReviews(reviews) {
+  try {
+    window.localStorage.setItem(TEACHER_REVIEWS_KEY, JSON.stringify(reviews));
+  } catch (error) {
+    console.warn('Unable to save local teacher reviews.', error.message);
+  }
+}
+
+function getStoredUser() {
+  try {
+    const raw = window.localStorage.getItem(CURRENT_USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeReviews(apiReviews, localReviews) {
+  const seen = new Set();
+  const combined = [...localReviews, ...apiReviews];
+  return combined
+    .filter((item) => {
+      const key = String(item.id || `${item.teacherId}-${item.comment || item.text}-${item.createdAt || item.date}`);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => Date.parse(b.createdAt || b.date || 0) - Date.parse(a.createdAt || a.date || 0));
+}
+
 export async function getReviews() {
-  const data = await apiRequest('/reviews');
-  return Array.isArray(data) ? data : data?.reviews || data?.data || [];
+  const localReviews = readLocalTeacherReviews();
+  try {
+    const data = await apiRequest('/reviews', { silent: true });
+    const apiList = Array.isArray(data) ? data : data?.reviews || data?.data || [];
+    return mergeReviews(apiList, localReviews);
+  } catch {
+    return localReviews;
+  }
 }
 
-// 2. Отримати відгуки конкретного викладача
 export async function getTeacherReviews(teacherId) {
-  const data = await apiRequest(`/reviews/teacher/${teacherId}`);
-  return Array.isArray(data) ? data : data?.reviews || data?.data || [];
+  const localForTeacher = readLocalTeacherReviews().filter(
+    (rev) => String(rev.teacherId) === String(teacherId)
+  );
+  try {
+    const data = await apiRequest(`/reviews/teacher/${teacherId}`, { silent: true });
+    const apiList = Array.isArray(data) ? data : data?.reviews || data?.data || [];
+    return mergeReviews(apiList, localForTeacher);
+  } catch {
+    return localForTeacher;
+  }
 }
 
-// 3. Отримати відгуки конкретного курсу
-export async function getCourseReviews(courseId) {
-  const data = await apiRequest(`/reviews/course/${courseId}`);
-  return Array.isArray(data) ? data : data?.reviews || data?.data || [];
-}
-
-// 4. Отримати останні відгуки для головної сторінки
 export async function getLatestReviews(limit = 5) {
   const reviews = await getReviews();
   return Array.isArray(reviews) ? reviews.slice(0, limit) : [];
 }
 
-// 5. Відправка відгуку на бекенд
-export async function createReview({ teacherId, courseId, rating, text }) {
-  const token = localStorage.getItem('token');
-  if (!token) {
+export async function createReview({ teacherId, courseId, teacherName, authorName, rating, text }) {
+  const token = window.localStorage.getItem('token');
+  const storedUser = getStoredUser();
+
+  if (!token && !storedUser && !authorName) {
     throw new Error('Увійдіть в акаунт, щоб залишити відгук.');
   }
 
@@ -52,35 +100,86 @@ export async function createReview({ teacherId, courseId, rating, text }) {
   }
 
   const cleanText = text.trim();
+  const resolvedAuthor = authorName || storedUser?.name || storedUser?.email || 'Студент';
 
-  const response = await apiRequest('/reviews', {
-    method: 'POST',
-    body: JSON.stringify({
-      teacherId: Number(teacherId),
-      rating: parsedRating,
-      comment: cleanText,
-    }),
-  });
+  let apiResult = null;
+  if (token) {
+    try {
+      apiResult = await apiRequest('/reviews', {
+        method: 'POST',
+        silent: true,
+        body: JSON.stringify({
+          teacherId: teacherId ? Number(teacherId) : undefined,
+          courseId: courseId ? Number(courseId) : undefined,
+          rating: parsedRating,
+          comment: cleanText,
+        }),
+      });
+    } catch {
+      // Фолбек на локальне збереження, якщо бекенд недоступний
+    }
+  }
 
-  // Сповіщаємо ReviewsSection, що треба підтягнути свіжі відгуки з сервера
+  const newReview = {
+    id: apiResult?.data?.id || globalThis.crypto?.randomUUID?.() || `${Date.now()}`,
+    teacherId,
+    courseId,
+    teacherName: teacherName || '',
+    authorName: resolvedAuthor,
+    userId: storedUser?.id || null,
+    user: { name: resolvedAuthor },
+    rating: parsedRating,
+    comment: cleanText,
+    text: cleanText,
+    createdAt: new Date().toISOString(),
+    date: new Date().toISOString(),
+  };
+
+  if (!apiResult) {
+    const existing = readLocalTeacherReviews();
+    writeLocalTeacherReviews([newReview, ...existing]);
+  }
+
   window.dispatchEvent(new Event(REVIEWS_EVENT));
 
-  return response;
+  return apiResult || { data: newReview };
+}
+
+export async function deleteReview(reviewId) {
+  const token = window.localStorage.getItem('token');
+  if (token) {
+    try {
+      await apiRequest(`/reviews/${reviewId}`, { method: 'DELETE', silent: true });
+    } catch {
+      // Ігноруємо, якщо на бекенді немає запису або сервер офлайн
+    }
+  }
+
+  const updatedLocal = readLocalTeacherReviews().filter(
+    (rev) => String(rev.id) !== String(reviewId)
+  );
+  writeLocalTeacherReviews(updatedLocal);
+  window.dispatchEvent(new Event(REVIEWS_EVENT));
 }
 
 export function subscribeToReviewChanges(listener) {
+  function handleStorage(event) {
+    if (event.key === TEACHER_REVIEWS_KEY) listener();
+  }
   window.addEventListener(REVIEWS_EVENT, listener);
+  window.addEventListener('storage', handleStorage);
   return () => {
     window.removeEventListener(REVIEWS_EVENT, listener);
+    window.removeEventListener('storage', handleStorage);
   };
 }
 
 const reviewService = {
   getReviews,
   getTeacherReviews,
-  getCourseReviews,
   getLatestReviews,
   createReview,
+  deleteReview,
   subscribeToReviewChanges,
 };
 

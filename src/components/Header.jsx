@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import UserMenu from './UserMenu.jsx';
+import BrandLogo from './BrandLogo.jsx';
 
 export default function Header({
   language,
@@ -53,8 +54,7 @@ export default function Header({
           }
         }}
       >
-        <span className="brand-icon" aria-hidden="true">L</span>
-        <span>L.e.v.e.l</span>
+        <BrandLogo size={36} />
       </a>
       <div className="header-controls">
         <button

@@ -326,6 +326,21 @@ export default function HomePage({
           t={t}
           onClose={() => setShowPlacementTest(false)}
           onFindTeacher={() => onNavigate('/teachers')}
+          onNavigate={onNavigate}
+          onOpenCourse={(courseId) => {
+            if (onOpenCourse) {
+              onOpenCourse(courseId);
+            } else if (onNavigate) {
+              onNavigate('/courses', { openItemId: courseId });
+            }
+          }}
+          onOpenTeacher={(teacherId) => {
+            if (onOpenTeacher) {
+              onOpenTeacher(teacherId);
+            } else if (onNavigate) {
+              onNavigate('/teachers', { openItemId: teacherId });
+            }
+          }}
         />
       )}
     </>

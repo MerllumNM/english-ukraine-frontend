@@ -38,6 +38,10 @@ function writeCourseReviews(reviews) {
   window.dispatchEvent(new Event(COURSE_REVIEWS_EVENT));
 }
 
+export function getAllCourseReviews() {
+  return sortNewestFirst(readCourseReviews());
+}
+
 export function getCourseReviews(courseId) {
   if (courseId == null || String(courseId).trim() === '') {
     throw new Error('Choose a course to load its reviews.');
@@ -83,6 +87,11 @@ export function createCourseReview({ courseId, authorName, rating, text }) {
   };
   writeCourseReviews([review, ...readCourseReviews()]);
   return review;
+}
+
+export function deleteCourseReview(reviewId) {
+  const updated = readCourseReviews().filter((review) => String(review.id) !== String(reviewId));
+  writeCourseReviews(updated);
 }
 
 export function subscribeToCourseReviewChanges(listener) {

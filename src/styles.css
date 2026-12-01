@@ -4081,3 +4081,224 @@ textarea::placeholder {
 .teacher-save:active > span {
   transform: scale(0.85);
 }
+@keyframes modalFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.details-backdrop,
+.placement-test-backdrop {
+  animation: backdropFadeIn 0.2s ease-out both;
+}
+
+.details-modal,
+.placement-test-dialog {
+  animation: modalFadeSlideIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.course-card,
+.teacher-card,
+.course-review-card,
+.profile-saved-card {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, border-color 0.2s ease;
+}
+
+.course-card:hover,
+.teacher-card:hover {
+  transform: translateY(-4px);
+}
+
+.brand-logo-lockup:hover svg {
+  transform: translateY(-1.5px) scale(1.04);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .details-backdrop,
+  .placement-test-backdrop,
+  .details-modal,
+  .placement-test-dialog,
+  .course-card,
+  .teacher-card,
+  .course-review-card,
+  .profile-saved-card,
+  .brand-logo-lockup svg {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@keyframes modalFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cardRevealUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.details-backdrop,
+.placement-test-backdrop {
+  animation: backdropFadeIn 0.22s ease-out both;
+}
+
+.details-modal,
+.placement-test-dialog {
+  animation: modalFadeSlideIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.course-card,
+.teacher-card,
+.course-review-card,
+.profile-saved-card,
+.profile-section {
+  animation: cardRevealUp 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, border-color 0.2s ease;
+}
+
+.course-card:hover,
+.teacher-card:hover {
+  transform: translateY(-5px);
+}
+
+.course-card:hover img,
+.teacher-card:hover img {
+  transform: scale(1.03);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.course-card img,
+.teacher-card img {
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button,
+.home-course-view-btn,
+.secondary-cta {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, opacity 0.2s ease, background-color 0.2s ease;
+}
+
+button:active:not(:disabled),
+.home-course-view-btn:active,
+.secondary-cta:active {
+  transform: scale(0.97);
+}
+
+.brand-logo-lockup:hover svg {
+  transform: translateY(-1.5px) scale(1.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .details-backdrop,
+  .placement-test-backdrop,
+  .details-modal,
+  .placement-test-dialog,
+  .course-card,
+  .teacher-card,
+  .course-review-card,
+  .profile-saved-card,
+  .profile-section,
+  .course-card img,
+  .teacher-card img,
+  button,
+  .home-course-view-btn,
+  .secondary-cta,
+  .brand-logo-lockup svg {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@keyframes toastSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes popInSoft {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.lingo-pop-in {
+  animation: popInSoft 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lingo-toast {
+  position: sticky;
+  bottom: 16px;
+  margin-left: auto;
+  width: fit-content;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.65rem 1rem;
+  border-radius: 999px;
+  background: #18231c;
+  color: #f3f7f2;
+  border: 1px solid rgba(139, 168, 136, 0.45);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+  font-size: 0.88rem;
+  font-weight: 600;
+  z-index: 20;
+  animation: toastSlideUp 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lingo-toast-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8ba888;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lingo-pop-in,
+  .lingo-toast {
+    animation: none !important;
+  }
+}

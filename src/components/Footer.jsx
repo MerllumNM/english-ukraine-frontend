@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import BrandLogo from './BrandLogo.jsx';
 
 export default function Footer({ t }) {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -26,8 +27,7 @@ export default function Footer({ t }) {
         </div>
         <div className="footer-bottom">
           <a className="footer-brand" href="#home" aria-label={t.footerBrandHomeLabel}>
-            <span className="brand-icon" aria-hidden="true">L</span>
-            <span className="footer-brand-name">L.e.v.e.l</span>
+            <BrandLogo size={32} />
           </a>
           <p className="footer-copyright">{t.footerCopyright}</p>
           <button
