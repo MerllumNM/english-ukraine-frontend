@@ -363,7 +363,7 @@ export default function DetailsModal({
             />
           )}
           <div className="details-heading">
-            <p className="section-eyebrow">{type === 'course' ? item.school || 'L.e.v.e.l' : specialty || category}</p>
+            {type !== 'course' && <p className="section-eyebrow">{specialty || category}</p>}
             <h2 id="details-title">{title}</h2>
             <div className="details-summary">
               {type === 'course' && <span>{(t && t.catalogLevel) || 'Рівень'}: {item.level || 'A1–C2'}</span>}
@@ -533,7 +533,6 @@ export default function DetailsModal({
           <dl className="details-facts">
             {type === 'course' ? (
               <>
-                <div><dt>{(t && t.catalogSchool) || 'Школа'}</dt><dd>{item.school || 'L.e.v.e.l'}</dd></div>
                 <div><dt>{(t && t.catalogLevel) || 'Рівень'}</dt><dd>{item.level || 'A1–C2'}</dd></div>
                 <div><dt>{(t && t.catalogCategory) || 'Категорія'}</dt><dd>{category}</dd></div>
                 {duration && <div><dt>{(t && t.courseDuration) || 'Тривалість'}</dt><dd>{duration}</dd></div>}

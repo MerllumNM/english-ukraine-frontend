@@ -13,6 +13,14 @@ export async function submitQuizAnswers(answers) {
   });
 }
 
+export async function submitPlacementResult(result) {
+  return await apiRequest('/quiz/placement-result', {
+    method: 'POST',
+    body: JSON.stringify(result),
+    silent: true,
+  });
+}
+
 // Отримання рекомендованих курсів/викладачів на основі рівня
 export async function getRecommendations(level) {
   return await apiRequest(`/quiz/recommendations?level=${level}`);
@@ -21,6 +29,7 @@ export async function getRecommendations(level) {
 export const quizService = {
   getQuizQuestions,
   submitQuizAnswers,
+  submitPlacementResult,
   getRecommendations,
 };
 

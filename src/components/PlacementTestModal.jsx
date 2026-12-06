@@ -1,18 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import defaultQuestions from '../data/placementTestQuestions.js';
 import courses from '../data/courses.js';
 import teachers from '../data/teachers.js';
 import { quizService } from '../services/quizService.js';
+import {
+  MAX_QUESTIONS,
+  MIN_QUESTIONS,
+  createPlacementSession,
+  getPlacementResult,
+  readPreviousQuestionIds,
+  recordAnswer,
+  saveCompletedQuestionIds,
+  selectNextQuestion,
+  shouldFinish
+} from '../utils/adaptivePlacementEngine.js';
 
-const LEVEL_RANK = { A1: 1, A2: 2, B1: 3, B2: 4, C1: 5, C2: 6 };
-
-function getResultLevel(correctAnswers) {
-  if (correctAnswers <= 2) return 'A1';
-  if (correctAnswers <= 4) return 'A2';
-  if (correctAnswers <= 6) return 'B1';
-  if (correctAnswers <= 8) return 'B2';
-  return 'C1';
-}
+const LEVEL_RANK = { A1: 1, A2: 2, B1: 3, B2: 4, C1: 5, C2: 5 };
 
 function getLocalized(value, language) {
   if (!value) return '';
@@ -23,19 +26,18 @@ function getLocalized(value, language) {
 function matchesLevelRange(rangeStr, targetLevel) {
   const targetRank = LEVEL_RANK[targetLevel] || 3;
   if (!rangeStr) return true;
-  const parts = String(rangeStr).split(/[–-]/).map((s) => LEVEL_RANK[s.trim()] || 0);
+  const parts = String(rangeStr).split(/[–-]/).map((part) => LEVEL_RANK[part.trim()] || 0);
   const min = parts[0] || 1;
   const max = parts[parts.length - 1] || min;
   return targetRank >= min && targetRank <= max;
 }
 
 function pickRecommendedCourseAndTeacher(level, language) {
-  const matchingCourses = courses.filter((c) => matchesLevelRange(c.level, level));
+  const matchingCourses = courses.filter((course) => matchesLevelRange(course.level, level));
+  const matchingTeachers = teachers.filter((teacher) => matchesLevelRange(teacher.level, level));
   const bestCourse = (matchingCourses.length ? matchingCourses : courses)
     .slice()
     .sort((a, b) => (b.rating || 0) - (a.rating || 0))[0];
-
-  const matchingTeachers = teachers.filter((t) => matchesLevelRange(t.level, level));
   const bestTeacher = (matchingTeachers.length ? matchingTeachers : teachers)
     .slice()
     .sort((a, b) => (b.rating || 0) - (a.rating || 0))[0];
@@ -68,47 +70,17 @@ export default function PlacementTestModal({
   onOpenTeacher,
   onNavigate
 }) {
-  const [questions, setQuestions] = useState(defaultQuestions);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [apiError, setApiError] = useState('');
-
-  const [currentQuestion, setCurrentQuestion] = useState(0);
-  const [answers, setAnswers] = useState(() => Array(defaultQuestions.length).fill(null));
+  const [test, setTest] = useState(() => {
+    const session = createPlacementSession(defaultQuestions, readPreviousQuestionIds());
+    return { session, question: selectNextQuestion(session) };
+  });
+  const [selectedAnswer, setSelectedAnswer] = useState(null);
   const [result, setResult] = useState(null);
   const [matchedPlan, setMatchedPlan] = useState(null);
   const dialogRef = useRef(null);
-
-  const loadQuestions = useCallback(async () => {
-    setIsLoading(true);
-    setApiError('');
-    try {
-      const data = await quizService.getQuizQuestions();
-      if (Array.isArray(data) && data.length > 0) {
-        setQuestions(data);
-        setAnswers(Array(data.length).fill(null));
-      } else if (data?.questions && Array.isArray(data.questions) && data.questions.length > 0) {
-        setQuestions(data.questions);
-        setAnswers(Array(data.questions.length).fill(null));
-      } else {
-        setQuestions(defaultQuestions);
-        setAnswers(Array(defaultQuestions.length).fill(null));
-      }
-    } catch {
-      setQuestions(defaultQuestions);
-      setAnswers(Array(defaultQuestions.length).fill(null));
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadQuestions();
-  }, [loadQuestions]);
-
-  const question = questions[currentQuestion] || questions[0];
-  const answeredCount = answers.filter((answer) => answer !== null).length;
-  const progress = result ? 100 : questions.length > 0 ? ((currentQuestion + 1) / questions.length) * 100 : 0;
+  const answeredCount = test.session.responses.length;
+  const questionNumber = answeredCount + 1;
+  const progress = Math.min(100, (answeredCount / MAX_QUESTIONS) * 100);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -121,10 +93,14 @@ export default function PlacementTestModal({
     };
   }, []);
 
-  const requestClose = useCallback(() => {
-    if (!result && answeredCount > 0 && !window.confirm(t.placementTestConfirmClose)) return;
-    onClose();
-  }, [answeredCount, onClose, result, t.placementTestConfirmClose]);
+  function requestClose() {
+    if (
+      !result
+      && answeredCount > 0
+      && !window.confirm(t.placementTestConfirmClose || 'Close the test and lose your progress?')
+    ) return;
+    onClose?.();
+  }
 
   useEffect(() => {
     function handleEscape(event) {
@@ -133,58 +109,58 @@ export default function PlacementTestModal({
 
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, [requestClose]);
+  });
 
-  function selectAnswer(optionIndex) {
-    setAnswers((currentAnswers) => {
-      const nextAnswers = [...currentAnswers];
-      nextAnswers[currentQuestion] = optionIndex;
-      return nextAnswers;
-    });
+  function finishTest(session) {
+    const finalResult = getPlacementResult(session);
+    saveCompletedQuestionIds(session.usedQuestionIds);
+    setResult(finalResult);
+    setMatchedPlan(pickRecommendedCourseAndTeacher(finalResult.level, language));
+    void (async () => {
+      try {
+        await quizService.submitPlacementResult({
+          correctAnswers: finalResult.correctAnswers,
+          totalQuestions: finalResult.totalQuestions,
+          level: finalResult.level
+        });
+      } catch {
+        // The local result remains available when the optional API is offline.
+      }
+    })();
   }
 
-  async function advance() {
-    if (answers[currentQuestion] === null) return;
+  function advance() {
+    if (selectedAnswer === null || !test.question) return;
 
-    if (currentQuestion < questions.length - 1) {
-      setCurrentQuestion((index) => index + 1);
+    const nextSession = recordAnswer(test.session, test.question, selectedAnswer);
+    if (shouldFinish(nextSession)) {
+      setTest({ session: nextSession, question: null });
+      finishTest(nextSession);
       return;
     }
 
-    setIsSubmitting(true);
-    setApiError('');
-
-    const correctAnswers = answers.reduce(
-      (total, answer, index) => total + (answer === questions[index]?.answer ? 1 : 0),
-      0
-    );
-
-    let finalScore = correctAnswers;
-    try {
-      const apiResponse = await quizService.submitQuizAnswers(answers);
-      if (typeof apiResponse?.correctAnswers === 'number') {
-        finalScore = apiResponse.correctAnswers;
-      }
-    } catch {
-      // Використовуємо локальний підрахунок
-    } finally {
-      const finalLevel = getResultLevel(finalScore);
-      setResult({ correctAnswers: finalScore, level: finalLevel });
-      setMatchedPlan(pickRecommendedCourseAndTeacher(finalLevel, language));
-      setIsSubmitting(false);
+    const nextQuestion = selectNextQuestion(nextSession);
+    if (!nextQuestion) {
+      setTest({ session: nextSession, question: null });
+      finishTest(nextSession);
+      return;
     }
+
+    setTest({ session: nextSession, question: nextQuestion });
+    setSelectedAnswer(null);
   }
 
   function retry() {
-    setCurrentQuestion(0);
-    setAnswers(Array(questions.length).fill(null));
+    const session = createPlacementSession(defaultQuestions, readPreviousQuestionIds());
+    setTest({ session, question: selectNextQuestion(session) });
+    setSelectedAnswer(null);
     setResult(null);
     setMatchedPlan(null);
   }
 
   function handleOpenRecommendedCourse() {
     const courseId = matchedPlan?.course?.id;
-    onClose();
+    onClose?.();
     if (onOpenCourse && courseId) {
       onOpenCourse(courseId);
     } else if (onNavigate && courseId) {
@@ -194,7 +170,7 @@ export default function PlacementTestModal({
 
   function handleOpenRecommendedTeacher() {
     const teacherId = matchedPlan?.teacher?.id;
-    onClose();
+    onClose?.();
     if (onOpenTeacher && teacherId) {
       onOpenTeacher(teacherId);
     } else if (onNavigate && teacherId) {
@@ -205,11 +181,13 @@ export default function PlacementTestModal({
   }
 
   const questionPrompt = useMemo(() => {
-    if (!question) return '';
-    return typeof question.prompt === 'object'
-      ? (question.prompt[language] || question.prompt.uk || question.prompt.en)
-      : (question.prompt || question.question || '');
-  }, [question, language]);
+    const prompt = test.question?.prompt;
+    return typeof prompt === 'object'
+      ? (prompt[language] || prompt.uk || prompt.en || '')
+      : (prompt || test.question?.question || '');
+  }, [test.question, language]);
+  const categoryLabels = t.placementTestCategories || {};
+  const percentage = result ? Math.round(result.accuracy * 100) : 0;
 
   return (
     <div
@@ -237,18 +215,20 @@ export default function PlacementTestModal({
         <header className="placement-test-header">
           <p className="section-eyebrow">{t.placementTestEyebrow}</p>
           <h2 id="placement-test-title">{result ? t.placementTestResultTitle : t.placementTestTitle}</h2>
-          {!result && !isLoading && (
+          {!result && (
             <>
               <p className="placement-test-count">
-                {t.placementTestQuestion(currentQuestion + 1, questions.length)}
+                {t.placementTestQuestion
+                  ? t.placementTestQuestion(questionNumber, MIN_QUESTIONS, MAX_QUESTIONS)
+                  : `Question ${questionNumber} (${MIN_QUESTIONS}–${MAX_QUESTIONS})`}
               </p>
               <div
                 className="placement-test-progress"
                 role="progressbar"
                 aria-label={t.placementTestProgress}
                 aria-valuemin="0"
-                aria-valuemax={questions.length}
-                aria-valuenow={currentQuestion + 1}
+                aria-valuemax={MAX_QUESTIONS}
+                aria-valuenow={answeredCount}
               >
                 <span style={{ width: `${progress}%` }} />
               </div>
@@ -256,45 +236,58 @@ export default function PlacementTestModal({
           )}
         </header>
 
-        {isLoading ? (
-          <div style={{ textAlign: 'center', padding: '3rem 1rem' }}>
-            <p style={{ fontSize: '1.1rem', opacity: 0.8 }}>{t.loading || 'Завантаження питань тесту...'}</p>
-          </div>
-        ) : result ? (
+        {result ? (
           <div className="placement-test-result">
-            <p className="placement-test-score">
-              <strong>{result.correctAnswers}/{questions.length}</strong>
-              <span>{t.placementTestCorrectAnswers}</span>
-            </p>
-            <p className="placement-test-percentage">
-              {Math.round((result.correctAnswers / questions.length) * 100)}%
-            </p>
             <p className="section-eyebrow">{t.placementTestEstimatedLevel}</p>
             <p className="placement-test-level">{result.level}</p>
-            <p className="placement-test-level-description">{t.placementTestLevelDescriptions?.[result.level]}</p>
-            <p className="placement-test-scale">Шкала: 0–2 — A1, 3–4 — A2, 5–6 — B1, 7–8 — B2, 9–10 — C1.</p>
+            <p className="placement-test-score">
+              {result.correctAnswers}/{result.totalQuestions} · {percentage}%
+            </p>
+            <p className="placement-test-level-description">
+              {t.placementTestLevelDescriptions?.[result.level]}
+            </p>
+            <p className="placement-test-determined">
+              {t.placementTestDeterminedIn
+                ? t.placementTestDeterminedIn(result.totalQuestions)
+                : `Determined in ${result.totalQuestions} questions`}
+            </p>
+
+            <div className="placement-test-skills">
+              {Object.entries(result.skills).map(([category, skill]) => (
+                <article className="placement-test-skill-card" key={category}>
+                  <span>{categoryLabels[category] || category}</span>
+                  <strong>{skill.level}</strong>
+                  <small>
+                    {skill.correctAnswers}/{skill.totalQuestions} · {Math.round(skill.accuracy * 100)}%
+                  </small>
+                </article>
+              ))}
+            </div>
+
+            {result.weaknesses.length > 0 && (
+              <div className="placement-test-weakness">
+                <strong>
+                  {result.weaknesses.length > 1
+                    ? (t.placementTestWeaknessTitlePlural || t.placementTestWeaknessTitle)
+                    : t.placementTestWeaknessTitle}
+                </strong>
+                <p>
+                  {t.placementTestWeaknessText}{' '}
+                  {result.weaknesses.map((category) => categoryLabels[category] || category).join(', ')}
+                </p>
+              </div>
+            )}
 
             {matchedPlan && (
-              <div
-                className="placement-test-recommendations"
-                style={{
-                  marginTop: '1.25rem',
-                  padding: '1rem',
-                  borderRadius: '14px',
-                  border: '1px solid rgba(139, 168, 136, 0.35)',
-                  textAlign: 'left',
-                  display: 'grid',
-                  gap: '0.75rem'
-                }}
-              >
-                <p className="section-eyebrow" style={{ margin: 0 }}>
+              <div className="placement-test-recommendations">
+                <p className="section-eyebrow">
                   {language === 'en' ? 'Recommended for your level' : 'Рекомендовано під ваш рівень'}
                 </p>
 
                 {matchedPlan.course && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <div className="placement-test-recommendation">
                     <div>
-                      <div style={{ fontSize: '0.8rem', opacity: 0.75 }}>
+                      <div className="placement-test-recommendation-meta">
                         {language === 'en' ? 'Course' : 'Курс'} · {matchedPlan.course.level}
                       </div>
                       <strong>{matchedPlan.course.title}</strong>
@@ -306,13 +299,13 @@ export default function PlacementTestModal({
                 )}
 
                 {matchedPlan.teacher && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <div className="placement-test-recommendation">
                     <div>
-                      <div style={{ fontSize: '0.8rem', opacity: 0.75 }}>
+                      <div className="placement-test-recommendation-meta">
                         {language === 'en' ? 'Teacher' : 'Викладач'} · {matchedPlan.teacher.level}
                       </div>
                       <strong>{matchedPlan.teacher.name}</strong>
-                      <div style={{ fontSize: '0.85rem', opacity: 0.8 }}>{matchedPlan.teacher.specialty}</div>
+                      <div className="placement-test-recommendation-specialty">{matchedPlan.teacher.specialty}</div>
                     </div>
                     <button className="secondary-button" type="button" onClick={handleOpenRecommendedTeacher}>
                       {t.viewTeacherProfile || (language === 'en' ? 'View profile' : 'Профіль викладача')}
@@ -322,7 +315,7 @@ export default function PlacementTestModal({
               </div>
             )}
 
-            <div className="placement-test-actions" style={{ marginTop: '1.5rem' }}>
+            <div className="placement-test-actions placement-test-result-actions">
               <button className="secondary-button" type="button" onClick={retry}>
                 {t.placementTestRetry}
               </button>
@@ -335,54 +328,54 @@ export default function PlacementTestModal({
               </button>
             </div>
           </div>
-        ) : (
-          <div className="placement-test-question">
-            <span className="placement-test-level-tag">{question.level || 'A1'}</span>
+        ) : test.question ? (
+          <div
+            className="placement-test-question"
+            onCopy={(event) => event.preventDefault()}
+            onCut={(event) => event.preventDefault()}
+            onContextMenu={(event) => event.preventDefault()}
+            onSelectStart={(event) => event.preventDefault()}
+            onDragStart={(event) => event.preventDefault()}
+          >
+            <span className="placement-test-category-tag">
+              {categoryLabels[test.question.category] || test.question.category}
+            </span>
+            {test.question.passage && (
+              <div className="placement-test-passage">
+                {getLocalized(test.question.passage, language)}
+              </div>
+            )}
             <h3>{questionPrompt}</h3>
             <fieldset className="placement-test-options">
               <legend className="visually-hidden">{t.placementTestChooseAnswer}</legend>
-              {question.options.map((option, index) => (
+              {test.question.options.map((option, index) => (
                 <label
-                  className={`placement-test-option${answers[currentQuestion] === index ? ' is-selected' : ''}`}
+                  className={`placement-test-option${selectedAnswer === index ? ' is-selected' : ''}`}
                   key={typeof option === 'string' ? option : option.text || index}
                 >
                   <input
                     type="radio"
-                    name={`placement-question-${currentQuestion}`}
-                    checked={answers[currentQuestion] === index}
-                    onChange={() => selectAnswer(index)}
+                    name={`placement-question-${test.question.id}`}
+                    checked={selectedAnswer === index}
+                    onChange={() => setSelectedAnswer(index)}
                   />
                   <span>{typeof option === 'string' ? option : option.text}</span>
                 </label>
               ))}
             </fieldset>
 
-            {apiError && <p className="auth-error" style={{ marginTop: '1rem' }}>{apiError}</p>}
-
-            <div className="placement-test-actions">
-              <button
-                className="secondary-button"
-                type="button"
-                disabled={currentQuestion === 0 || isSubmitting}
-                onClick={() => setCurrentQuestion((index) => index - 1)}
-              >
-                {t.placementTestPrevious}
-              </button>
+            <div className="placement-test-actions placement-test-question-actions">
               <button
                 className="auth-submit"
                 type="button"
-                disabled={answers[currentQuestion] === null || isSubmitting}
+                disabled={selectedAnswer === null}
                 onClick={advance}
               >
-                {isSubmitting
-                  ? (t.submitting || 'Обробка...')
-                  : currentQuestion === questions.length - 1
-                  ? t.placementTestFinish
-                  : t.placementTestNext}
+                {questionNumber >= MAX_QUESTIONS ? t.placementTestFinish : t.placementTestNext}
               </button>
             </div>
           </div>
-        )}
+        ) : null}
       </section>
     </div>
   );

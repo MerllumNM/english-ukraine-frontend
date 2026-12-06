@@ -59,12 +59,14 @@ html {
   min-width: 320px;
   background: var(--page-bg);
   scroll-padding-top: 100px;
+  overscroll-behavior-y: none;
 }
 
 body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+  overscroll-behavior-y: none;
   background:
     radial-gradient(ellipse at 82% 13%, rgba(216, 194, 122, 0.11), transparent 34rem),
     var(--page-bg);
@@ -1496,23 +1498,37 @@ h1 {
 .placement-test-question {
   max-width: 580px;
   margin: 0 auto;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.placement-test-level-tag {
+.placement-test-category-tag {
   display: inline-flex;
-  min-width: 44px;
   min-height: 27px;
   align-items: center;
   justify-content: center;
+  padding: 4px 11px;
   border-radius: 999px;
   background: var(--surface-soft);
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: 0.76rem;
   font-weight: 800;
 }
 
+.placement-test-passage {
+  margin-top: 16px;
+  padding: 18px 20px;
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--color-sage-green);
+  border-radius: 14px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: 1rem;
+  line-height: 1.8;
+}
+
 .placement-test-question h3 {
-  margin: 15px 0 22px;
+  margin: 18px 0 22px;
   font-family: 'Manrope', sans-serif;
   font-size: clamp(1.15rem, 2.7vw, 1.5rem);
   line-height: 1.5;
@@ -1580,24 +1596,10 @@ h1 {
 }
 
 .placement-test-score {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 0;
+  margin: 7px 0 0;
   color: var(--text-secondary);
-  font-size: 0.9rem;
-}
-
-.placement-test-score strong {
-  color: var(--text-primary);
-  font-family: 'Manrope', sans-serif;
-  font-size: 2rem;
-}
-
-.placement-test-percentage {
-  margin: 7px 0 23px;
-  color: var(--text-secondary);
-  font-size: 0.9rem;
+  font-size: 0.95rem;
+  font-weight: 600;
 }
 
 .placement-test-result > .section-eyebrow {
@@ -1608,7 +1610,7 @@ h1 {
   margin: 0;
   color: var(--color-sage-green);
   font-family: 'Manrope', sans-serif;
-  font-size: 3.2rem;
+  font-size: clamp(4rem, 11vw, 5.5rem);
   font-weight: 800;
   line-height: 1.2;
 }
@@ -1619,10 +1621,92 @@ h1 {
   line-height: 1.7;
 }
 
-.placement-test-scale {
-  margin: 18px 0 0;
+.placement-test-determined {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+}
+
+.placement-test-skills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.placement-test-skill-card {
+  display: grid;
+  gap: 4px;
+  padding: 14px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+
+.placement-test-skill-card > span {
   color: var(--text-secondary);
   font-size: 0.78rem;
+}
+
+.placement-test-skill-card strong {
+  color: var(--text-primary);
+  font-family: 'Manrope', sans-serif;
+  font-size: 1.25rem;
+}
+
+.placement-test-skill-card small {
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+}
+
+.placement-test-weakness {
+  margin-top: 14px;
+  padding: 15px 17px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: var(--surface-soft);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.placement-test-weakness p {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.placement-test-recommendations {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  text-align: left;
+}
+
+.placement-test-recommendations > .section-eyebrow {
+  margin: 0;
+}
+
+.placement-test-recommendation {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.placement-test-recommendation-meta,
+.placement-test-recommendation-specialty {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+.placement-test-result-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 26px;
 }
 
 .placement-test-result .placement-test-actions {
@@ -3842,6 +3926,29 @@ textarea::placeholder {
 
   .placement-test-header {
     margin-bottom: 24px;
+  }
+
+  .placement-test-skills {
+    grid-template-columns: 1fr;
+  }
+
+  .placement-test-skill-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    text-align: left;
+  }
+
+  .placement-test-skill-card > span {
+    grid-column: 1;
+  }
+
+  .placement-test-skill-card strong {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  .placement-test-skill-card small {
+    grid-column: 1;
   }
 
   .placement-test-option {

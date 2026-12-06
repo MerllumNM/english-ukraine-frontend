@@ -117,7 +117,7 @@ function CatalogCard({ item, type, language, t, isSaved, onToggle, onOpen, onRat
         <span className="catalog-rating">★ {ratingVal}</span>
       </div>
       <div className="catalog-card-content">
-        <p className="catalog-card-kicker">{isCourse ? (item.school || 'Lingo') : category}</p>
+        {!isCourse && <p className="catalog-card-kicker">{category}</p>}
         <h2>{title}</h2>
         {!isCourse && <p className="catalog-card-specialty">{specialty}</p>}
         <p className="catalog-card-description">{description}</p>
